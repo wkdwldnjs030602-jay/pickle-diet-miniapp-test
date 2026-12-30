@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>식단 연결 시험</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#EFF3F0;color:#16231C;font:16px/1.5 -apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+main{max-width:480px;margin:0 auto;padding:24px 18px 40px;display:grid;gap:12px}
+h1{font-size:25px;line-height:1.3;margin:0}h2{font-size:17px;margin:0 0 8px}
+p{margin:0}.sub{color:#4F5F56;font-size:14px}
+section{background:#fff;border-radius:18px;padding:16px}
+label{display:block;font-weight:600;margin-bottom:8px}
+input{width:100%;height:56px;border:1px solid #8FA398;border-radius:12px;font-size:26px;letter-spacing:6px;text-align:center;color:inherit;background:#fff}
+button{width:100%;min-height:48px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#1F4D36;color:#fff;margin-top:10px}
+button.light{background:#DDE5E0;color:#16231C}button.quit{background:none;color:#A32A1E}
+button:disabled{opacity:.5}button:focus-visible,input:focus-visible{outline:3px solid #6FA287;outline-offset:2px}
+dl{display:grid;grid-template-columns:1fr auto;gap:9px 12px;margin:0}dd{margin:0;font-weight:700;text-align:right}
+.ok{color:#1F6B45}.bad{color:#A32A1E}pre{white-space:pre-wrap;font:inherit;margin:0}
+#msg{background:#FFF1DC;border-radius:12px;padding:12px 14px}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div><h1>식단 연결 시험</h1><p class="sub">가상 데이터만 저장해요</p></div>
+<p id="msg" role="status" hidden></p>
+<section id="join" hidden>
+<form id="form"><label for="code">연결 코드 6자리</label><input id="code" inputmode="numeric" autocomplete="off" maxlength="7"><button id="go">연결하기</button></form>
+</section>
+<section id="result" hidden>
+<h2>확인 결과</h2>
+<dl><dt>서버 연결</dt><dd id="s0">-</dd><dt>저장</dt><dd id="s1">-</dd><dt>다시 보내도 한 건</dt><dd id="s2">-</dd><dt>3병을 2병으로 정정</dt><dd id="s3">-</dd><dt>정정한 값 다시 읽기</dt><dd id="s4">-</dd></dl>
+<button id="run">시험 시작</button>
+<p class="sub" id="when" style="margin-top:12px"></p>
+</section>
+<section id="today" hidden><h2>오늘 기록</h2><pre id="brief"></pre><button class="light" id="again">새로 불러오기</button></section>
+<button class="quit" id="quit" hidden>연결 끊기</button>
+</main>
+<script>
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+function say(t) { $('msg').hidden = !t; $('msg').textContent = t || ''; }
+function mark(i, r) { $('s' + i).className = r ? (r.ok ? 'ok' : 'bad') : ''; $('s' + i).textContent = r ? (r.ok ? '성공' : '실패') + (r.http ? ' ' + r.http : '') : '확인 중'; }
+function api(method, path, data) {
+  var o = { method: method, headers: { Accept: 'application/json' } };
+  if (method === 'POST') { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(data || {}); }
+  return fetch(path, o).then(function (r) { return r.json(); }).catch(function () { return { ok: false, message: '미니앱 백엔드에 연결하지 못했어요.' }; });
+}
+function brief() {
+  return api('GET', 'api/brief').then(function (r) {
+    mark(0, r); $('brief').textContent = r.ok ? r.text : '';
+    if (!r.ok) { say(r.message); if (r.code === 'not_connected') { show(false); } }
+  });
+}
+function show(on, r) {
+  $('join').hidden = on; $('result').hidden = $('today').hidden = $('quit').hidden = !on;
+  if (on) { $('when').textContent = '사용자 ' + r.person + ', 연결 시각 ' + r.connected_at.replace('T', ' ').slice(0, 19); }
+}
+function load() {
+  return api('GET', 'api/load').then(function (r) {
+    if (!r.ok) { say(r.message); return; }
+    show(r.connected, r); if (r.connected) { return brief(); }
+  });
+}
+$('form').addEventListener('submit', function (e) {
+  e.preventDefault(); say(''); $('go').disabled = true;
+  api('POST', 'api/connect', { code: $('code').value }).then(function (r) {
+    $('go').disabled = false; $('code').value = '';
+    if (!r.ok) { say(r.message); return; }
+    load();
+  });
+});
+$('run').addEventListener('click', function () {
+  say(''); $('run').disabled = true; [1, 2, 3, 4].forEach(function (i) { $('s' + i).className = ''; $('s' + i).textContent = '-'; });
+  var step = function (i) {
+    if (i > 4) { return brief(); }
+    mark(i); return api('POST', 'api/test', { step: i }).then(function (r) { mark(i, r); if (r.ok) { return step(i + 1); } say(r.message || i + '단계에서 멈췄어요.'); });
+  };
+  step(1).then(function () { $('run').disabled = false; });
+});
+$('again').addEventListener('click', function () { say(''); brief(); });
+$('quit').addEventListener('click', function () {
+  $('quit').disabled = true;
+  api('POST', 'api/disconnect').then(function (r) { $('quit').disabled = false; if (!r.ok) { say(r.message); return; } show(false); say('연결을 끊었어요.'); });
+});
+load();
+</script>
+</body>
+</html>
