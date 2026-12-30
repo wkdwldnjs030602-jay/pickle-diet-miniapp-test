@@ -1,6 +1,6 @@
 """식단 기록 연결 시험 미니앱 백엔드. 가상 데이터 전용.
 
-config.json에 적힌 서버 한 곳과만 통신한다. 연결 토큰은 DATA_DIR에 사용자별로 저장하며
+SERVER에 적힌 서버 한 곳과만 통신한다. 연결 토큰은 DATA_DIR에 사용자별로 저장하며
 화면, 응답, 로그에 내보내지 않는다.
 """
 import hashlib
@@ -17,7 +17,31 @@ from flask import Flask, g, jsonify, request
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(os.path.dirname(HERE), ".diet-test-data")
 KST = timezone(timedelta(hours=9))
-VERSION = "0.1.0"
+VERSION = "0.1.2"
+# 미니앱에는 .html, .py, 정적 파일만 올라가므로 설정과 지침을 여기에 둔다
+SERVER = "https://zqcsxvbnmklynxgjqvtv.supabase.co/functions/v1/health-test/v1"
+GUIDE = """# 피클 사용 지침 (연결 시험용, 가상 데이터만)
+
+- 이 미니앱의 기능은 `mini-app call`로 부른다. 정확한 옵션은 `mini-app --help`를 따른다.
+- 연결 코드는 사용자가 미니앱 화면에 직접 입력한다. 채팅으로 묻거나 받지 않는다.
+- 데이터 폴더의 파일과 연결 토큰을 열거나 출력하지 않는다.
+- 실제 식사, 영양제, 건강정보는 보내지 않는다.
+
+| 할 일 | 호출 |
+|---|---|
+| 연결 확인 | GET api/state |
+| 오늘 기록 안내 | GET api/brief. 응답의 text를 그대로 전하고 건강 조언을 덧붙이지 않는다 |
+| 식사 기록 | POST api/record, 본문 {"kind":"meal","data":{...}} |
+| 영양제 기록 | POST api/record, 본문 {"kind":"supplement","data":{...}} |
+
+식사 data 예시:
+{"external_id":"demo-chat-001","local_date":"YYYY-MM-DD","occurred_at":null,"meal_type":"lunch","status":"consumed","items":[{"name":"두부","amount":80,"unit":"g","basis":"user_reported"},{"name":"나물","amount":null,"unit":null,"basis":"unknown"}]}
+
+- 모르는 분량은 추측하지 않고 amount와 unit을 null, basis를 unknown으로 보낸다.
+- 다시 보낼 때는 같은 external_id와 같은 내용을 쓴다.
+- 409 possible_duplicate는 저장되지 않은 상태다. 사용자에게 먼저 묻는다.
+- ok가 true일 때만 저장했다고 말한다. 아니면 code와 message를 알린다.
+"""
 os.umask(0o077)
 app = Flask(__name__, root_path=HERE)
 
@@ -29,12 +53,11 @@ class Stop(Exception):
 
 
 def server():
-    with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
-        url = str(json.load(f).get("server", "")).rstrip("/")
+    url = SERVER.rstrip("/")
     if os.environ.get("DIET_TEST_LOCAL") == "1" and url.startswith("http://127.0.0.1:"):
         return url
     if not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co/functions/v1/health-test/v1", url):
-        raise Stop(500, "config_missing", "config.json의 프로젝트ref를 실제 값으로 바꿔 주세요.")
+        raise Stop(500, "config_missing", "app.py의 SERVER 주소를 확인해 주세요.")
     return url
 
 
@@ -139,11 +162,25 @@ def on_error(e):
 
 @app.get("/api/load")
 def load():
-    server()
+    """앱을 열 때 피클이 사용자 정보 없이 미리 부르고, 그 결과를 다시 쓸 수 있다. 개인 상태를 넣지 않는다."""
+    return jsonify(ok=True, version=VERSION)
+
+
+def state():
     t = get("token")
-    return jsonify(ok=True, version=VERSION, connected=bool(t), person=t["person"] if t else None,
-                   expires_at=t["expires_at"] if t else None, connected_at=t["at"] if t else None,
-                   data_dir_set=bool(os.environ.get("DATA_DIR")))
+    return {"ok": True, "version": VERSION, "connected": bool(t), "person": t["person"] if t else None,
+            "expires_at": t["expires_at"] if t else None, "connected_at": t["at"] if t else None}
+
+
+@app.get("/api/state")
+def read_state():
+    return jsonify(state())
+
+
+@app.after_request
+def no_store(res):
+    res.headers["Cache-Control"] = "no-store"
+    return res
 
 
 @app.post("/api/connect")
@@ -151,6 +188,7 @@ def connect():
     code = re.sub(r"\s", "", str(body().get("code", "")))
     if not re.fullmatch(r"\d{6}", code):
         raise Stop(422, "invalid_code", "연결 코드 6자리를 입력해 주세요.")
+    put("check", 1)  # 사용자 정보와 저장 폴더를 먼저 확인해 코드가 헛되이 쓰이지 않게 한다
     status, out = call("POST", "/pair", {"code": code})
     if status == 0:
         raise Stop(502, "server_unreachable", "서버에 연결하지 못했어요.")
@@ -158,7 +196,7 @@ def connect():
         raise Stop(status if status >= 400 else 502, out.get("code", "pair_failed"), out.get("message", "연결하지 못했어요."))
     put("token", {"token": out["token"], "person": out["person"], "expires_at": out["expires_at"],
                   "at": datetime.now(KST).isoformat(timespec="seconds")})
-    return jsonify(ok=True, person=out["person"])
+    return jsonify(state())
 
 
 @app.post("/api/disconnect")
@@ -222,5 +260,4 @@ def test():
 
 @app.get("/api/guide")
 def guide():
-    with open(os.path.join(HERE, "guide.md"), encoding="utf-8") as f:
-        return jsonify(ok=True, version=VERSION, guide=f.read())
+    return jsonify(ok=True, version=VERSION, guide=GUIDE)

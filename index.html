@@ -24,7 +24,7 @@ dl{display:grid;grid-template-columns:1fr auto;gap:9px 12px;margin:0}dd{margin:0
 </head>
 <body>
 <main>
-<div><h1>식단 연결 시험</h1><p class="sub">가상 데이터만 저장해요</p></div>
+<div><h1>식단 연결 시험</h1><p class="sub">가상 데이터만 저장해요 · 0.1.2</p></div>
 <p id="msg" role="status" hidden></p>
 <section id="join" hidden>
 <form id="form"><label for="code">연결 코드 6자리</label><input id="code" inputmode="numeric" autocomplete="off" maxlength="7"><button id="go">연결하기</button></form>
@@ -42,6 +42,7 @@ dl{display:grid;grid-template-columns:1fr auto;gap:9px 12px;margin:0}dd{margin:0
 'use strict';
 var $ = function (id) { return document.getElementById(id); };
 function say(t) { $('msg').hidden = !t; $('msg').textContent = t || ''; }
+function fail(r) { say((r.message || '알 수 없는 오류') + (r.code ? ' (' + r.code + ')' : '')); }
 function mark(i, r) { $('s' + i).className = r ? (r.ok ? 'ok' : 'bad') : ''; $('s' + i).textContent = r ? (r.ok ? '성공' : '실패') + (r.http ? ' ' + r.http : '') : '확인 중'; }
 function api(method, path, data) {
   var o = { method: method, headers: { Accept: 'application/json' } };
@@ -51,7 +52,7 @@ function api(method, path, data) {
 function brief() {
   return api('GET', 'api/brief').then(function (r) {
     mark(0, r); $('brief').textContent = r.ok ? r.text : '';
-    if (!r.ok) { say(r.message); if (r.code === 'not_connected') { show(false); } }
+    if (!r.ok) { fail(r); if (r.code === 'not_connected') { show(false); } }
   });
 }
 function show(on, r) {
@@ -59,8 +60,8 @@ function show(on, r) {
   if (on) { $('when').textContent = '사용자 ' + r.person + ', 연결 시각 ' + r.connected_at.replace('T', ' ').slice(0, 19); }
 }
 function load() {
-  return api('GET', 'api/load').then(function (r) {
-    if (!r.ok) { say(r.message); return; }
+  return api('GET', 'api/state').then(function (r) {
+    if (!r.ok) { show(false); fail(r); return; }
     show(r.connected, r); if (r.connected) { return brief(); }
   });
 }
@@ -68,8 +69,8 @@ $('form').addEventListener('submit', function (e) {
   e.preventDefault(); say(''); $('go').disabled = true;
   api('POST', 'api/connect', { code: $('code').value }).then(function (r) {
     $('go').disabled = false; $('code').value = '';
-    if (!r.ok) { say(r.message); return; }
-    load();
+    if (!r.ok) { fail(r); return; }
+    show(true, r); brief();
   });
 });
 $('run').addEventListener('click', function () {
@@ -83,7 +84,7 @@ $('run').addEventListener('click', function () {
 $('again').addEventListener('click', function () { say(''); brief(); });
 $('quit').addEventListener('click', function () {
   $('quit').disabled = true;
-  api('POST', 'api/disconnect').then(function (r) { $('quit').disabled = false; if (!r.ok) { say(r.message); return; } show(false); say('연결을 끊었어요.'); });
+  api('POST', 'api/disconnect').then(function (r) { $('quit').disabled = false; if (!r.ok) { fail(r); return; } show(false); say('연결을 끊었어요.'); });
 });
 load();
 </script>
